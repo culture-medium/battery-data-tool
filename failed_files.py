@@ -57,7 +57,7 @@ def offer_failed_files(parent, manifest):
     if not count or manifest.get('failed_files_prompted'): return None
     manifest['failed_files_prompted'] = True
     if not messagebox.askyesno('集中失败文件',
-            f'有 {count} 个文件提取失败。\n是否将副本放到本批结果中的“提取失败文件”文件夹，方便手动处理？\n原文件保留，同名文件自动编号。', parent=parent):
+            f'有 {count} 个文件提取失败。\n是否集中复制到本批结果中的“提取失败文件”文件夹？\n方便统一手动处理，不必回原目录逐个寻找。\n原文件保留，同名副本自动编号。', parent=parent):
         return None
     try:
         report = copy_failed_files(manifest)

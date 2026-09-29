@@ -92,5 +92,52 @@ class FrontendTests(unittest.TestCase):
             panel.drop_zone.reflow(SimpleNamespace(width=860))
             self.assertEqual(int(panel.add_button.master.grid_info()['row']),0)
 
+    def test_result_folder_tracks_actual_workbook_not_edited_output_preference(self):
+        first=self.base/'结果一'; first.mkdir()
+        second=self.base/'另存结果'; second.mkdir()
+        self.app.last_directory=first
+        self.app.last_workbook=first/'循环数据.xlsx'
+        self.app.output.set(str(second)); self.app.update_actions()
+        with patch('neware_app.os.startfile') as opened:
+            self.app.result_folder_button.invoke(); opened.assert_called_once_with(str(first))
+        self.app.last_workbook=second/'另存.xlsx'; self.app.update_actions()
+        with patch('neware_app.os.startfile') as opened:
+            self.app.result_folder_button.invoke(); opened.assert_called_once_with(str(second))
+        self.app.clear()
+        self.assertEqual(str(self.app.result_folder_button['state']),'disabled')
+        self.assertIsNone(self.app.result_folder())
+
+    def test_illustrated_guides_and_conversion_examples_are_navigable(self):
+        guide=self.app.help_guide
+        self.app.nav_buttons[1].invoke()
+        self.app.text_panel.cv_split.set(False)
+        self.app.text_panel.help_button.invoke()
+        self.assertEqual(self.app.notebook.index('current'),2)
+        self.assertEqual((guide.mode,guide.index),('text',0))
+        guide.move(3)
+        self.app.nav_buttons[2].invoke()
+        self.assertEqual(guide.index,3)
+        self.app.nav_buttons[0].invoke(); self.app.nav_buttons[2].invoke()
+        self.assertEqual((guide.mode,guide.index),('battery',0))
+        self.app.nav_buttons[1].invoke(); self.app.nav_buttons[2].invoke()
+        self.assertEqual((guide.mode,guide.index),('text',0))
+        self.assertFalse(self.app.text_panel.cv_split.get())
+        self.app.text_panel.examples_button.invoke()
+        self.assertEqual((guide.mode,guide.index),('text',1))
+        guide.topic.current(4); guide.select_topic()
+        self.assertEqual(guide.index,4)
+        for mode in ('battery','text'):
+            guide.choose(mode)
+            count=len(guide.steps)
+            self.assertEqual(str(guide.previous_button['state']),'disabled')
+            for i in range(count):
+                self.assertEqual(guide.index,i)
+                guide.draw(1000,480)
+                self.assertGreater(len(guide.picture.find_all()),10)
+                guide.next_button.invoke()
+            self.assertEqual(guide.index,count-1)
+            self.assertEqual(str(guide.next_button['state']),'disabled')
+            guide.previous_button.invoke(); self.assertEqual(guide.index,count-2)
+
 
 if __name__=='__main__': unittest.main()

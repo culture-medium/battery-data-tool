@@ -2,9 +2,9 @@
 
 Windows 本地程序，批量提取新威 **NDAX**、蓝电 **CEX** 循环数据，并将 **TXT / CSV / TSV** 转为 Excel。无需模型、账号或联网。
 
-当前版本：**0.5.0**。
+当前版本：**0.5.3**。
 
-[下载 Windows 程序包](downloads/BatteryDataTool-0.5.0-Windows-x64.zip?raw=1) · [校验值](downloads/SHA256SUMS.txt)
+[下载 Windows 程序包](downloads/BatteryDataTool-0.5.3-Windows-x64.zip?raw=1) · [校验值](downloads/SHA256SUMS.txt)
 
 ## 使用
 
@@ -20,7 +20,7 @@ Windows 本地程序，批量提取新威 **NDAX**、蓝电 **CEX** 循环数据
 
 保存位置选好后，点击开始直接导出，不再重复询问。重开程序时文件列表为空，保存位置会保留。选中后按 Delete 或使用移除操作，只移除列表项，不删除原文件。
 
-程序内有「使用说明」页，详细说明见 [使用说明.txt](使用说明.txt)。
+程序内有「使用说明」页：电池提取提供 6 步图解，TXT 转 Excel 提供 10 步图解。TXT 页面可直接打开转换前后示例，查看 EIS、CV、普通表格的源文件形式和 Excel 输出结果。详细说明见 [使用说明.txt](使用说明.txt)。
 
 ## 功能
 
@@ -34,7 +34,9 @@ Windows 本地程序，批量提取新威 **NDAX**、蓝电 **CEX** 循环数据
 
 支持拖入、自动分类和去重、停止后保留已完成结果、记住输入输出文件夹。
 
-底部显示文件提取成功率，不代表数据准确率。失败后可选择将副本集中保存；「打开失败文件夹」优先打开副本目录，否则打开失败原文件所在目录。原文件保留。
+底部显示文件提取成功率，不代表数据准确率。失败后可选择把副本集中到本批结果的「提取失败文件」文件夹，方便统一手动处理，不必回原目录逐个寻找。原文件保留，同名副本自动编号，并附带失败原因清单。
+
+类型勾选用于决定要转换哪些文本：程序自动识别 EIS、CV 和普通表格；三项全选表示三类都处理，每个源文件只转换一次。合并方式只决定生成几个 Excel 和工作簿分组，不会把不同源文件的数据行混在一起。
 
 ## 蓝电统计口径
 
@@ -65,7 +67,7 @@ py -3.12 -m venv .build-venv
 .\build_integrated.ps1
 ```
 
-生成文件位于 `release_build/BatteryDataTool_050.exe`，PyInstaller 会收集 TkDnD 本地库及第三方许可证。
+生成文件位于 `release_build/BatteryDataTool_053.exe`，PyInstaller 会收集 TkDnD 本地库及第三方许可证。
 
 ## 测试与验证范围
 
@@ -75,7 +77,9 @@ py -3.12 -m venv .build-venv
 .\.build-venv\Scripts\python.exe -m unittest test_neware_extract.LogicTests test_neware_batch test_app_preferences test_land_energy test_land_recovery test_land_terminal test_batch_feedback test_ui_layout -v
 ```
 
-0.5.0 独立 EXE 在本地回归 20 份电池文件，共 **5,566 圈**。其中 11 份的 **24,939 项用户参考指标**在参考显示精度下一致；另 9 份的 **18,110 项数值**与蓝电读取库在绝对或相对 2e-6 容差内一致。这 9 份未提供完整用户参考表，能量保持率未由该库接口独立核验。默认及全字段工作簿共 64,835 个数据单元格逐项核对。原始实验文件、参考答案、个人路径和提取结果不随仓库提供。
+0.5.3 未修改提取核心。当前可用的 16 份原始文件共 **4,684 圈**，与已核验的 0.5.0 输出逐圈一致；默认和全字段工作簿共 **54,251 个数值单元格**逐项核对。另 4 份历史原始文件已不在原路径，因此没有计入本次重测。
+
+0.5.0 独立 EXE 曾在本地回归 20 份电池文件，共 **5,566 圈**。其中 11 份的 **24,939 项用户参考指标**在参考显示精度下一致；另 9 份的 **18,110 项数值**与蓝电读取库在绝对或相对 2e-6 容差内一致。这 9 份未提供完整用户参考表，能量保持率未由该库接口独立核验。默认及全字段工作簿共 64,835 个数据单元格逐项核对。原始实验文件、参考答案、个人路径和提取结果不随仓库提供。
 
 兼容已核验的暂停恢复回档及全零占位记录，严格匹配版本、设备、通道和连续状态事件；续测数据必须恢复至暂停前的时间和容量，否则明确报错。收尾电流异常需由后续静置及相同累计值核验。保留源记录顺序，不相加累计量、不取最大值替代末值。运行程序不依赖蓝电软件或读取库。
 
@@ -91,6 +95,6 @@ py -3.12 -m venv .build-venv
 - `neware_extract.py`、`land_extract.py`、`land_statistics.py`：读取原始数据及核对循环口径。
 - `neware_batch.py`、`neware_excel.py`：批处理、数值列和工作表导出。
 - `text_extract.py`、`text_batch.py`：文本读取、CV 分圈/找峰及 Excel 写入。
-- `battery_view.py`、`text_panel.py`、`text_view.py`、`ui_common.py`、`ui_table.py`：界面。
+- `battery_view.py`、`text_panel.py`、`text_view.py`、`help_guide.py`、`ui_common.py`、`ui_table.py`：界面与图解说明。
 
 第三方组件说明与许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 和 `许可证/`。

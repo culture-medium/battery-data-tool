@@ -9,7 +9,10 @@ def build_text_view(self):
     self.columnconfigure(0,weight=1); self.rowconfigure(0,weight=1)
     files=card(self); files.grid(row=0,column=0,sticky='nsew',padx=(0,12))
     files.columnconfigure(0,weight=1); files.rowconfigure(3,weight=1)
-    ttk.Label(files,text='TXT 转 Excel',style='Title.TLabel').grid(row=0,column=0,sticky='w',pady=(0,20))
+    heading=inner(files); heading.grid(row=0,column=0,sticky='ew',pady=(0,20))
+    ttk.Label(heading,text='TXT 转 Excel',style='Title.TLabel').pack(side='left')
+    self.help_button=ttk.Button(heading,text='使用图解',image=icon(self,'help',size=20),compound='left',style='Quiet.TButton')
+    self.help_button.pack(side='right')
     drop=ttk.Frame(files,style='Soft.TFrame',padding=(18,18)); drop.grid(row=1,column=0,sticky='ew',pady=(0,22))
     self.drop_zone=drop; drop.columnconfigure(1,weight=1)
     ttk.Label(drop,image=icon(self,'file',size=36),style='Soft.TLabel').grid(row=0,column=0,rowspan=2,padx=(0,16))
@@ -42,11 +45,14 @@ def build_text_view(self):
     summary_bar(files,self,6)
     options=SettingsPanel(self,'转换设置'); options.grid(row=0,column=1,sticky='nsew'); self.settings_panel=options
     body=options.content
-    ttk.Label(body,text='处理类型',style='Section.TLabel').grid(row=0,column=0,sticky='w',pady=(0,10))
+    ttk.Label(body,text='要转换的文件类型',style='Section.TLabel').grid(row=0,column=0,sticky='w',pady=(0,10))
     types=inner(body); types.grid(row=1,column=0,sticky='ew'); self.kinds={}
+    ttk.Label(types,text='自动识别；全选 = 所有类型都处理',style='Card.TLabel',wraplength=285).pack(anchor='w',pady=(0,8))
     for kind,label in [('EIS','EIS 阻抗'),('CV','CV 循环伏安'),('通用','普通表格')]:
         variable=tk.BooleanVar(value=True); self.kinds[kind]=variable
         box=ttk.Checkbutton(types,text=label,variable=variable); box.pack(anchor='w',pady=3); self.controls.append(box)
+    self.examples_button=ttk.Button(types,text='查看转换前后示例 →',style='Quiet.TButton')
+    self.examples_button.pack(anchor='w',pady=(4,0))
     ttk.Label(body,text='合并方式',style='Section.TLabel').grid(row=2,column=0,sticky='w',pady=(18,12))
     self.merge=tk.StringVar(value=MERGE_MODES[1])
     self.merge_box=ttk.Combobox(body,textvariable=self.merge,values=MERGE_MODES,state='readonly',width=23)

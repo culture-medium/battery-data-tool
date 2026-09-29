@@ -26,22 +26,25 @@ def build_view(app, root, directory, version, modes):
     app.notebook.add(page,text='电池文件提取')
     app.text_panel=TextPanel(app.notebook,directory,app.preferences); app.notebook.add(app.text_panel,text='TXT 转 Excel')
     help_page=ttk.Frame(app.notebook); app.notebook.add(help_page,text='使用说明')
-    help_card=card(help_page); help_card.pack(fill='both',expand=True)
-    ttk.Label(help_card,text='使用说明',style='Title.TLabel').pack(anchor='w',pady=(0,20))
-    help_body=inner(help_card); help_body.pack(fill='both',expand=True)
-    help_text=tk.Text(help_body,wrap='word',font=('Microsoft YaHei UI',12),relief='flat',background=WHITE,
-        foreground='#3B506E',padx=4,pady=8,spacing3=9,borderwidth=0,highlightthickness=0)
-    help_scroll=ttk.Scrollbar(help_body,command=help_text.yview)
-    help_scroll.pack(side='right',fill='y'); help_text.pack(fill='both',expand=True)
-    help_text.configure(yscrollcommand=help_scroll.set); help_text.insert('1.0',QUICK_HELP)
-    help_text.tag_configure('section',font=('Microsoft YaHei UI',16,'bold'),foreground='#132344',spacing1=18,spacing3=12)
-    for i,line in enumerate(QUICK_HELP.splitlines(),1):
-        if line in ('电池文件','TXT 转 Excel','说明'): help_text.tag_add('section',f'{i}.0',f'{i}.end')
-    help_text.configure(state='disabled')
+    from help_guide import HelpGuide
+    app.help_guide=HelpGuide(help_page)
+    app.help_guide.pack(fill='both',expand=True)
+    def open_help(mode,index=0):
+        app.help_guide.choose(mode)
+        if index: app.help_guide.move(index)
+        app.notebook.select(2)
+    app.text_panel.help_button.configure(command=lambda:open_help('text'))
+    app.text_panel.examples_button.configure(command=lambda:open_help('text',1))
+    def navigate(index):
+        current=app.notebook.index('current')
+        if index==2 and current in (0,1):
+            open_help('text' if current==1 else 'battery')
+        else:
+            app.notebook.select(index)
     app.nav_buttons=[]
     for i,(name,shape) in enumerate((('电池文件提取','folder'),('TXT 转 Excel','file'),('使用说明','help'))):
         button=ttk.Button(sidebar,text='  '+name,image=icon(root,shape,'#536A8A',24),compound='left',
-            command=lambda index=i: app.notebook.select(index),style='Nav.TButton')
+            command=lambda index=i: navigate(index),style='Nav.TButton')
         button.grid(row=i,column=0,sticky='ew',pady=(0,12)); app.nav_buttons.append(button)
     ttk.Label(sidebar,text='◉  本地运行',style='Hint.TLabel').grid(row=4,column=0,sticky='w',padx=16,pady=16)
     def sync_nav(_=None):
@@ -137,4 +140,6 @@ def build_view(app, root, directory, version, modes):
     app.stop_button=ttk.Button(settings.actions,text='停止后续文件',command=app.stop,state='disabled')
     app.open_button=ttk.Button(settings.actions,text='打开 Excel',image=icon(root,'open',size=20),compound='left',command=app.open_results,state='disabled')
     app.open_button.pack(fill='x',pady=(10,0))
+    app.result_folder_button=ttk.Button(settings.actions,text='打开结果文件夹',image=icon(root,'folder',size=20),compound='left',command=app.open_result_folder,state='disabled')
+    app.result_folder_button.pack(fill='x',pady=(10,0))
     app.fields_changed()

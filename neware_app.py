@@ -68,6 +68,8 @@ class ExtractorApp:
             self.start_button.configure(state="normal" if columns else "disabled")
 
     def update_actions(self):
+        folder = self.result_folder()
+        self.result_folder_button.configure(state='normal' if folder and not self.busy else 'disabled')
         has_failed = self.last_manifest and any(e['status'] == 'error' for e in self.last_manifest['entries'])
         self.failed_folder_button.configure(state='normal' if has_failed and not self.busy else 'disabled')
         self.actions_menu.entryconfigure('清空列表', state='normal' if self.files and not self.busy else 'disabled')
@@ -130,6 +132,7 @@ class ExtractorApp:
         self.output.set(str(Path(path).parent))
         self.remember_paths(battery_output=Path(path).parent)
         self.open_button.configure(state="normal")
+        self.update_actions()
         self.detail.set(f"已保存 {len(mappings)} 个工作表：{path}")
         return mappings
 
@@ -141,6 +144,7 @@ class ExtractorApp:
 
     def refresh(self):
         self.last_manifest = None
+        self.last_directory = None
         self.last_workbook = None
         self.open_button.configure(state='disabled')
         self.tree.delete(*self.tree.get_children())
@@ -340,6 +344,17 @@ class ExtractorApp:
     def open_results(self):
         if self.last_workbook:
             self.open_path(self.last_workbook)
+
+    def result_folder(self):
+        candidates = [self.last_workbook.parent if self.last_workbook else None, self.last_directory]
+        return next((Path(p) for p in candidates if p and Path(p).is_dir()), None)
+
+    def open_result_folder(self):
+        if self.busy: return
+        folder = self.result_folder()
+        if folder: self.open_path(folder)
+        else:
+            messagebox.showinfo('未找到结果', '请先完成提取；结果文件夹可能已移动或删除。', parent=self.root)
 
     def open_failed_folder(self):
         if self.busy: return

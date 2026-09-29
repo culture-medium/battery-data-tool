@@ -44,6 +44,14 @@ def run_selftest(app, args):
     for index, button in enumerate(app.nav_buttons):
         button.invoke(); root.update_idletasks()
         assert app.notebook.index('current') == index
+    assert app.help_guide.mode == 'text'
+    app.nav_buttons[0].invoke(); app.nav_buttons[2].invoke()
+    assert app.help_guide.mode == 'battery'
+    app.nav_buttons[1].invoke(); app.text_panel.help_button.invoke()
+    assert app.notebook.index('current') == 2
+    assert (app.help_guide.mode, app.help_guide.index) == ('text', 0)
+    app.text_panel.examples_button.invoke()
+    assert (app.help_guide.mode, app.help_guide.index) == ('text', 1)
     app.nav_buttons[0].invoke()
     app.metrics_button.invoke(); assert app.extra_fields_open
     app.metrics_button.invoke(); assert not app.extra_fields_open
@@ -57,6 +65,9 @@ def run_selftest(app, args):
     wait_for(root, app)
     manifest = app.last_manifest
     assert manifest and manifest['failed'] == 0 and not manifest['excel_error'], manifest
+    with patch('os.startfile') as opened:
+        app.result_folder_button.invoke()
+        opened.assert_called_once_with(str(Path(manifest['workbook']).parent))
     assert manifest['statistics']['success_rate_percent'] == 100
     assert '提取成功率 100.0%' in app.status.get()
     checks = []
@@ -86,6 +97,18 @@ def run_selftest(app, args):
     finally:
         filedialog.asksaveasfilename = choose_name
     assert target.exists()
+    with patch('os.startfile') as opened:
+        app.result_folder_button.invoke()
+        opened.assert_called_once_with(str(target.parent))
+    guide_pictures=0
+    for mode in ('battery','text'):
+        app.help_guide.choose(mode)
+        for index in range(len(app.help_guide.steps)):
+            assert app.help_guide.index == index
+            app.help_guide.draw(1000,480)
+            assert len(app.help_guide.picture.find_all()) > 10
+            guide_pictures+=1
+            if index<len(app.help_guide.steps)-1: app.help_guide.next_button.invoke()
     workbook = load_workbook(target)
     for sheet, entry in zip(workbook, manifest['entries']):
         schema = profile(json.loads(Path(entry['data']).read_text(encoding='utf-8')))
@@ -154,7 +177,7 @@ def run_selftest(app, args):
                            'failed_folder_button_verified': True}
     assert not callback_errors, callback_errors
     report = {'ok': True, 'version': root.title(), 'drop_checks': drop_checks, 'policy_checks': policy_checks,
-              'frontend_checks': {'sidebar_navigation':True, 'inline_extra_fields':True, 'tk_callback_errors':callback_errors},
+              'frontend_checks': {'sidebar_navigation':True, 'inline_extra_fields':True, 'result_folder_button':True, 'illustrated_guides':guide_pictures, 'text_help_entry':True, 'conversion_examples':True, 'contextual_help':True, 'tk_callback_errors':callback_errors},
               'tabs': [app.notebook.tab(t, 'text') for t in app.notebook.tabs()],
               'manifest': manifest, 'all_columns_export': str(target), 'export_checks': checks, 'text_manifest': text_manifest,
               'data_preview_removed': True, 'secondary_actions_in_menu': True,
