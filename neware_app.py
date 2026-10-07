@@ -40,9 +40,12 @@ class ExtractorApp:
         self.last_directory = None
         self.last_workbook = None
         self.entries = {}
+        self.run_indices = ()
         self.land_modes: dict[str, str] = {}
         self.preferences = Preferences(settings_path or app_directory() / '设置.json')
         build_view(self, root, app_directory(), EXTRACTOR_VERSION, CYCLE_MODES)
+        from update_ui import UpdateControls
+        self.updater=UpdateControls(self,self.update_frame)
         self.dnd_enabled = register_drop(self)
         root.after(100, self.poll)
 
@@ -55,7 +58,7 @@ class ExtractorApp:
         has_results = self.last_manifest and self.last_manifest["success"] > 0
         self.actions_menu.entryconfigure('另存所选列', state="normal" if has_results and columns and not self.busy else "disabled")
         extra = sum(self.field_vars[i].get() for i in range(4, 8))
-        custom = self.mode.get() != '自动' or not self.recursive.get()
+        custom = self.mode.get() != '自动' or not self.recursive.get() or not self.skip_bad_last_cycle.get()
         self.settings_button.configure(text='更多设置 · 自定义' if custom else '更多设置 ▾')
         if not self.extra_fields_open:
             self.metrics_button.configure(text=f'更多指标（已选 {extra} 项）▾' if extra else '更多指标 ▾')
@@ -68,14 +71,18 @@ class ExtractorApp:
             self.start_button.configure(state="normal" if columns else "disabled")
 
     def update_actions(self):
+        self.count_text.set(f'{len(self.files)} 个文件 · 已勾选 {len(self.tree.selection())} 个')
         folder = self.result_folder()
         self.result_folder_button.configure(state='normal' if folder and not self.busy else 'disabled')
         has_failed = self.last_manifest and any(e['status'] == 'error' for e in self.last_manifest['entries'])
         self.failed_folder_button.configure(state='normal' if has_failed and not self.busy else 'disabled')
+        from feedback_package import failed_entries
+        has_feedback = bool(failed_entries(self.last_manifest))
+        self.feedback_button.configure(state='normal' if has_feedback and not self.busy else 'disabled')
         self.actions_menu.entryconfigure('清空列表', state='normal' if self.files and not self.busy else 'disabled')
         self.actions_menu.entryconfigure('移除选中', state='normal' if self.tree.selection() and not self.busy else 'disabled')
         self.remove_button.configure(state='normal' if self.tree.selection() and not self.busy else 'disabled')
-        selected_land = [self.files[int(i)] for i in self.tree.selection() if self.files[int(i)].suffix.lower() == '.cex']
+        selected_land = [self.files[int(i)] for i in self.tree.selection() if int(i) < len(self.files) and self.files[int(i)].suffix.lower() == '.cex']
         self.actions_menu.entryconfigure('蓝电循环口径', state='normal' if selected_land and not self.busy else 'disabled')
         choices = {self.land_modes.get(str(p), 'auto') for p in selected_land}
         self.land_choice.set(choices.pop() if len(choices) == 1 else '')
@@ -139,10 +146,13 @@ class ExtractorApp:
     def add_paths(self, paths):
         if self.busy:
             return
+        previous = set(self.files)
+        checked = {self.files[int(i)] for i in self.tree.selection()}
         self.files = collect_files(self.files + [Path(p) for p in paths], self.recursive.get())
-        self.refresh()
+        self.refresh(checked | (set(self.files) - previous))
 
-    def refresh(self):
+    def refresh(self, checked_paths=None):
+        checked_paths = set(checked_paths) if checked_paths is not None else {self.files[int(i)] for i in self.tree.selection()}
         self.last_manifest = None
         self.last_directory = None
         self.last_workbook = None
@@ -158,7 +168,7 @@ class ExtractorApp:
             mode = self.land_modes.get(str(path), 'auto')
             status = '等待 · ' + ('先充后放' if mode == 'charge' else '先放后充') if mode != 'auto' else '等待提取'
             self.tree.insert("", "end", iid=str(i), values=(path.name, path.suffix[1:].upper(), status, "", ""), tags=("alternate",) if i % 2 else ())
-        self.count_text.set(f"{len(self.files)} 个文件")
+        self.tree.selection_set([str(i) for i, p in enumerate(self.files) if p in checked_paths])
         self.detail.set('')
         self.status.set(f'共 {len(self.files)} 个文件 · 提取成功率 —')
 
@@ -186,12 +196,12 @@ class ExtractorApp:
         remove = {int(i) for i in self.tree.selection()}
         if not remove: return
         self.files = [p for i, p in enumerate(self.files) if i not in remove]
-        self.refresh()
+        self.refresh(())
 
     def clear(self):
         if self.busy: return
         self.files.clear()
-        self.refresh()
+        self.refresh(())
 
     def choose_output(self):
         selected = filedialog.askdirectory(parent=self.root, title="选择结果保存目录",
@@ -202,7 +212,8 @@ class ExtractorApp:
 
     def set_busy(self, value):
         self.busy = value
-        for button in self.edit_buttons + self.field_buttons + [self.browse_button, self.start_button, self.recursive_box, self.output_entry, self.settings_button, self.more_button, self.metrics_button]:
+        self.tree.selection_locked = value
+        for button in self.edit_buttons + self.field_buttons + [self.browse_button, self.start_button, self.recursive_box, self.tail_skip_box, self.output_entry, self.settings_button, self.more_button, self.metrics_button]:
             button.configure(state="disabled" if value else "normal")
         self.mode_box.configure(state="disabled" if value else "readonly")
         self.stop_button.configure(state="normal" if value else "disabled")
@@ -224,6 +235,10 @@ class ExtractorApp:
         if not self.files:
             messagebox.showinfo("添加测试文件", "请先选择包含 NDAX 或 CEX 的文件夹。", parent=self.root)
             return
+        self.run_indices = tuple(int(i) for i in self.tree.selection())
+        if not self.run_indices:
+            messagebox.showinfo('勾选文件', '请勾选需要提取的文件；表头的勾选框可全选。', parent=self.root)
+            return
         if not self.output.get().strip():
             self.choose_output()
             if not self.output.get().strip():
@@ -232,21 +247,24 @@ class ExtractorApp:
         output = Path(self.output.get().strip()).expanduser().resolve()
         self.remember_paths(battery_output=output)
         self.refresh()
+        for i in range(len(self.files)):
+            if i not in self.run_indices: self.tree.set(str(i), 'status', '未勾选')
         self.cancel.clear()
         self.last_manifest, self.last_error = None, None
         self.last_directory = None
         self.last_workbook = None
         self.open_button.configure(state="disabled")
-        self.progress.configure(maximum=len(self.files), value=0)
+        self.progress.configure(maximum=len(self.run_indices), value=0)
         self.set_busy(True)
         self.status.set("正在读取…")
-        files, mode, columns = list(self.files), CYCLE_MODES[self.mode.get()], self.current_columns()
+        files, mode, columns = [self.files[i] for i in self.run_indices], CYCLE_MODES[self.mode.get()], self.current_columns()
         land_modes = {str(p): self.land_modes.get(str(p), 'auto') for p in files if p.suffix.lower() == '.cex'}
+        allow_tail_skip = self.skip_bad_last_cycle.get()
 
         def work():
             try:
                 run_batch(files, output, cycle_mode=mode, land_modes=land_modes,
-                          columns=columns, cancel=self.cancel, on_event=self.events.put)
+                          columns=columns, allow_tail_skip=allow_tail_skip, cancel=self.cancel, on_event=self.events.put)
             except Exception as exc:
                 self.events.put({"type": "fatal", "error": f"{type(exc).__name__}: {exc}"})
         threading.Thread(target=work, daemon=True).start()
@@ -264,22 +282,21 @@ class ExtractorApp:
                 if kind == "batch_started":
                     self.last_directory = Path(event["directory"])
                 elif kind == "file_started":
-                    iid = str(event["index"])
+                    iid = str(self.run_indices[event["index"]])
                     self.tree.set(iid, "status", "正在提取…")
                     self.tree.see(iid)
                 elif kind == "file_done":
-                    i = event["index"]
+                    i = self.run_indices[event["index"]]
                     self.entries[i] = event
                     if event["status"] == "success":
                         one_way = event["single_direction_cycles"]
                         status = f"完成 · {len(one_way)} 圈单向" if one_way else "完成"
                         missing_mass = event['mass_mg'] is None
                         if missing_mass: status = '完成 · 容量 mAh'
+                        partial = event.get('tail_cycle_omitted', False)
+                        if partial: status = '部分提取 · 跳过尾圈'
                         mass = '未填写' if missing_mass else f"{event['mass_mg']:.6g}"
-                        self.tree.item(str(i), values=(self.files[i].name, self.files[i].suffix[1:].upper(), status, event["cycles"], mass), tags=("warning" if one_way or missing_mass else "success",) + (("alternate",) if i % 2 else ()))
-                        if not self.tree.selection():
-                            self.tree.selection_set(str(i))
-                            self.tree.focus(str(i))
+                        self.tree.item(str(i), values=(self.files[i].name, self.files[i].suffix[1:].upper(), status, event["cycles"], mass), tags=("warning" if partial or one_way or missing_mass else "success",) + (("alternate",) if i % 2 else ()))
                         if str(i) in self.tree.selection():
                             self.show_selection()
                     else:
@@ -287,13 +304,13 @@ class ExtractorApp:
                         self.tree.item(str(i), tags=("error",))
                     self.progress.configure(value=len(self.entries))
                     stats = file_statistics(self.entries.values())
-                    self.status.set(f"已处理 {len(self.entries)} / {len(self.files)} · 提取成功率 {rate_text(stats)}")
+                    self.status.set(f"已处理 {len(self.entries)} / {len(self.run_indices)} · 提取成功率 {rate_text(stats)}")
                 elif kind == "workbook_started":
                     self.status.set("正在将已完成文件合并到 Excel…")
                 elif kind == "batch_done":
                     self.last_manifest = event["manifest"]
                     manifest = self.last_manifest
-                    self.entries = {entry["index"]: entry for entry in manifest["entries"]}
+                    self.entries = {self.run_indices[entry["index"]]: entry for entry in manifest["entries"]}
                     self.last_workbook = Path(manifest["workbook"]) if manifest["workbook"] else None
                     self.open_button.configure(state="normal" if self.last_workbook else "disabled")
                     self.set_busy(False)
@@ -303,7 +320,7 @@ class ExtractorApp:
                         self.last_error = manifest["excel_error"]
                         self.status.set(summary_text(manifest['statistics']) + ' · Excel 保存失败')
                         self.detail.set(manifest["excel_error"] + "；可点击“另存所选列”重试。")
-                    for i in range(len(manifest["entries"]), len(self.files)):
+                    for i in self.run_indices[len(manifest["entries"]):]:
                         self.tree.set(str(i), "status", "未处理")
                     copied = offer_failed_files(self.root, manifest)
                     if copied: self.detail.set(copied)
@@ -331,6 +348,8 @@ class ExtractorApp:
             if entry.get('capacity_basis') == 'absolute': suffix += ' · 无活性质量，容量单位 mAh'
             if entry.get('statistics_policy'):
                 suffix += ' · ' + ('先充后放' if entry['statistics_policy']['mode'] == 'charge' else '先放后充')
+            if entry.get('tail_cycle_omitted'):
+                suffix += f" · 第 {entry['omitted_tail']['cycle']} 圈异常已跳过，可反馈原文件"
             self.detail.set(f"样品：{entry['sample_name']} · {entry['cycles']} 圈{suffix}")
         else:
             self.detail.set(str(self.files[i]))
@@ -363,6 +382,9 @@ class ExtractorApp:
         open_failure_folder(self.root, self.last_manifest, entry.get('source') if entry else None)
 
     def close(self):
+        feedback=getattr(self.root,'_feedback_dialog',None)
+        if feedback and feedback.window.winfo_exists() and feedback.busy:
+            feedback.window.lift();feedback.status.set('请等待反馈发送结果后关闭程序。');return
         if self.busy or self.text_panel.busy:
             self.detail.set("请先停止后续文件，等待当前文件完成后再关闭。")
             self.text_panel.detail.set("请先停止后续文件，等待当前文件完成后再关闭。")
@@ -370,6 +392,11 @@ class ExtractorApp:
         self.remember_paths(battery_output=self.output.get())
         self.text_panel.remember_paths()
         self.root.destroy()
+
+    def feedback_failed(self):
+        if self.busy:return
+        from feedback_ui import show_feedback
+        return show_feedback(self.root,self.last_manifest)
 
 
 def main() -> int:
@@ -379,13 +406,20 @@ def main() -> int:
     parser.add_argument("--out", type=Path)
     parser.add_argument("--cycle-mode", choices=["auto", "charge", "discharge"], default="auto")
     parser.add_argument("--all-columns", action="store_true", help="输出该文件支持的全部字段")
+    parser.add_argument('--strict-cex', action='store_true', help='蓝电尾圈异常时整份报错，不跳过尾圈')
     parser.add_argument("--text-folder", type=Path)
     parser.add_argument("--gui-smoke-test", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument('--apply-update',type=Path,help=argparse.SUPPRESS)
+    parser.add_argument('--version',action='version',version=EXTRACTOR_VERSION)
     args = parser.parse_args()
+    if args.apply_update:
+        if not getattr(sys,'frozen',False):return 2
+        from app_update import helper_main
+        return helper_main(args.apply_update,EXTRACTOR_VERSION)
     if args.batch and not args.gui_smoke_test:
         if args.out is None: parser.error("--batch 需要 --out")
         manifest = run_batch(collect_files(args.batch), args.out, cycle_mode=args.cycle_mode,
-                             columns=tuple(range(8)) if args.all_columns else None)
+                             columns=tuple(range(8)) if args.all_columns else None, allow_tail_skip=not args.strict_cex)
         if sys.stdout is not None: print(json.dumps(manifest, ensure_ascii=False, indent=2))
         return 0 if manifest["failed"] == 0 and not manifest["excel_error"] else 2
     if args.text_folder and not args.gui_smoke_test:
@@ -398,6 +432,7 @@ def main() -> int:
     root = TkinterDnD.Tk()
     if args.gui_smoke_test: root.withdraw()
     app = ExtractorApp(root, settings_path=(args.out / '设置.json') if args.gui_smoke_test and args.out else None)
+    if args.strict_cex: app.skip_bad_last_cycle.set(False)
     if args.all_columns:
         for variable in app.field_vars.values(): variable.set(True)
         app.fields_changed()
@@ -415,6 +450,7 @@ def main() -> int:
             return 3
         finally:
             root.destroy()
+    app.updater.start_automatic_check()
     root.mainloop()
     return 0
 

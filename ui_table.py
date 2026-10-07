@@ -192,6 +192,7 @@ class FileTable(tk.Canvas):
         self.yview('scroll',-1 if event.delta>0 else 1,'units'); return 'break'
 
     def _click(self, event):
+        if getattr(self, 'selection_locked', False): return 'break'
         self.focus_set(); self._layout(); ids=list(self._rows)
         if event.y < self.header_height:
             if event.x+self._left<self.check_width: self._select_all()
@@ -207,9 +208,11 @@ class FileTable(tk.Canvas):
         self._focus=iid; self.selection_set(selected); return 'break'
 
     def _select_all(self, event=None):
+        if getattr(self, 'selection_locked', False): return 'break'
         self.selection_set(() if event is None and len(self._selected)==len(self._rows) else self.get_children()); return 'break'
 
     def _key(self, event):
+        if getattr(self, 'selection_locked', False): return 'break'
         self._layout()
         ids=list(self._rows)
         if not ids: return 'break'

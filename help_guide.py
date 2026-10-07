@@ -4,15 +4,15 @@ from tkinter import ttk
 from ui_common import card, inner, BLUE
 
 BATTERY = (
- ('添加电池文件','选择文件夹、添加文件，或直接拖入。支持 NDAX 和 CEX，可同时添加多个文件。'),
- ('勾选导出字段','默认勾选四项。需要能量、保持率时，展开右侧「更多指标」。列表勾选用于移除或设置，开始时处理整个列表。'),
+ ('添加并勾选电池文件','选择文件夹或拖入 NDAX、CEX。新文件默认勾选；取消不需要的文件，只提取勾选项。表头可全选或取消全选。'),
+ ('勾选导出字段','默认勾选四项。需要能量、保持率时，展开右侧「更多指标」。'),
  ('选择保存位置','点击右侧「选择位置」。选好后，开始提取时不会再次询问保存位置。'),
- ('开始提取','点击「开始提取」，等待处理结束。一批文件保存为一个 Excel，每个测试文件一个工作表。'),
+ ('开始提取','只处理勾选的文件，每个文件一个工作表。若显示「部分提取」，代表异常尾圈已跳过；Excel 橙色标签及首列表头附说明。'),
  ('找到 Excel，交给 AI 画图','点击「打开结果文件夹」，找到「循环数据.xlsx」，拖入支持 Excel 上传的 AI 对话，并说明横轴、纵轴和绘图要求。'),
- ('集中失败文件，方便手动处理','将失败文件集中复制到一个文件夹，方便用户统一手动处理，不必回原目录逐个寻找。处理结束后选择「是」，再点「打开失败文件夹」。原文件保留。'),
+ ('如果失败：手动处理或反馈','可集中复制，方便统一手动处理；也可点「反馈失败文件」，勾选后同意发送，经 FormSubmit 转发给作者完善兼容。'),
 )
 TEXT = (
- ('添加文本文件','选择文件夹、添加文件或拖入 TXT、CSV、TSV。多个文件可一起添加，程序自动识别类型。'),
+ ('添加并勾选文本文件','选择文件夹或拖入 TXT、CSV、TSV。新文件默认勾选；取消不需要的文件，只转换勾选项。'),
  ('三个勾选项是什么意思','程序先识别每个文件的类型，再按对应规则转换。全选表示三种类型都处理，每个文件只转换一次；取消某项会跳过该类型。'),
  ('EIS：阻抗文本变成绘图数据','适用于 CHI 的 A.C. Impedance 文本。默认保留原始数据列，并增加 −Z″；在「更多设置」勾选「仅导出 Z′、−Z″」后，只保留绘图需要的两列。'),
  ('CV：连续记录按圈并排','适用于 CHI 的 Cyclic Voltammetry 文本。默认按电压边界识别各圈，每圈一组电压、电流列，中间空一列。取消「按圈并排」则按原始顺序连续输出。'),
@@ -21,7 +21,7 @@ TEXT = (
  ('合并方式决定生成几个 Excel','合并只决定文件如何放进工作簿，数据仍按源文件分工作表，不会把不同文件的行混在一起。下面以两个 EIS 文件和一个 CV 文件为例。'),
  ('选择位置，开始转换','点击右侧「选择位置」，再点「开始转换」。程序在所选位置建立本批结果文件夹，保存设置好的 Excel；文件列表显示状态和数据行数。'),
  ('找到 Excel，交给 AI 画图','点击「打开结果文件夹」，选择需要的 Excel 文件，拖入支持文件上传的 AI 对话，并说明要画什么图。'),
- ('集中失败文件，方便手动处理','将失败文件集中复制到一个文件夹，方便用户统一手动处理，不必回原目录逐个寻找。处理结束后选择「是」，再点「打开失败文件夹」。原文件保留。'),
+ ('如果失败：手动处理或反馈','可集中复制，方便统一手动处理；也可点「反馈失败文件」，勾选后同意发送，经 FormSubmit 转发给作者完善兼容。'),
 )
 
 
@@ -101,7 +101,7 @@ class HelpGuide(ttk.Frame):
                 self.text(x+(c+.5)*cell,y+r*40+20,str(value),18,anchor='center',bold=r==0)
 
     def draw_failed(self):
-        self.text(35,40,'集中复制失败文件，方便统一手动处理',26,bold=True)
+        self.text(35,40,'如果有失败文件：手动处理或反馈给作者',26,bold=True)
         self.rect(35,80,350,285)
         self.text(55,110,'分散在不同位置的失败文件',21,bold=True)
         for n,(folder,name) in enumerate((('实验 A 文件夹','样品_A'),('实验 B 文件夹','样品_B'),('实验 C 文件夹','样品_C'))):
@@ -117,8 +117,9 @@ class HelpGuide(ttk.Frame):
             self.text(617,167+n*49,name+('.cex' if self.mode=='battery' else '.txt'),21)
         self.rect(607,312,323,36,'#FFFFFF')
         self.text(768,331,'打开失败文件夹',20,BLUE,'center',True)
-        self.text(35,407,'不用回原目录逐个寻找；打开集中目录后，自行用原软件或其他方法处理。',21,bold=True)
-        self.text(35,446,'原文件保留。若选择「否」，不会创建副本；同名副本自动编号。',18,color='#637A9D')
+        self.text(35,400,'反馈失败文件 → 查看清单 → 同意并发送 → 作者排查',22,BLUE,bold=True)
+        self.text(35,434,'经 FormSubmit 转发至 2315379890@qq.com；可留邮箱接收修复消息。',18)
+        self.text(35,462,'原文件保留。超过附件上限时，可打开反馈包文件夹手动发送。',17,color='#637A9D')
 
     def draw_text_example(self):
         self.text(35,30,'转换示意 · 示例数值仅用于说明',17,color='#637A9D')
@@ -228,6 +229,9 @@ class HelpGuide(ttk.Frame):
         self.text(45,125,'电池文件提取',17,color=BLUE if self.mode=='battery' else '#637A9D')
         self.text(45,175,'TXT 转 Excel',17,color=BLUE if self.mode=='text' else '#637A9D')
         self.text(45,227,'使用说明',17)
+        self.text(45,329,'程序更新',17,bold=True)
+        self.rect(35,347,125,34,'#D8E9FF');self.text(97,364,'检查更新',17,BLUE,'center')
+        self.tick(37,396);self.text(58,402,'自动检查更新',14)
         self.text(190,78,'电池文件提取' if self.mode=='battery' else 'TXT 转 Excel',24,bold=True)
         self.rect(190,106,490,65,'#EDF5FF')
         self.text(205,126,'拖入文件或文件夹',18,bold=True)
@@ -236,11 +240,13 @@ class HelpGuide(ttk.Frame):
         self.rect(190,192,490,35,'#F0F5FC'); self.text(205,210,'文件名称',17); self.text(527,210,'处理状态',17)
         for row in range(3):
             y=253+row*43
-            self.text(205,y,f'样品_{row+1:02d}.'+('cex' if self.mode=='battery' else 'txt'),18)
+            self.rect(202,y-8,17,17,'#EDF3FB',BLUE)
+            if row != 1: self.tick(203,y-7)
+            self.text(232,y,f'样品_{row+1:02d}.'+('cex' if self.mode=='battery' else 'txt'),18)
             failed=self.index==5 and row==1
             self.rect(521,y-14,143,29,'#E4F6ED' if scene>=3 else '#F0F3F8')
-            self.text(592,y,'已完成' if scene>=3 else '等待处理',16,'#247559' if scene>=3 else '#627798','center')
-        self.rect(190,368,490,52,'#EFF5FD'); self.text(205,394,'成功 2 · 失败 1' if self.index==5 else '查看本批处理进度',16)
+            self.text(592,y,'未勾选' if row==1 else '已完成' if scene>=3 else '等待处理',16,'#247559' if scene>=3 and row!=1 else '#627798','center')
+        self.rect(190,368,490,52,'#EFF5FD'); self.text(205,394,'已勾选 2 个 · 只处理勾选项',16)
         self.rect(487,379,177,31,'#E2EDFF'); self.text(575,395,'打开失败文件夹',16,BLUE,'center')
         self.rect(706,60,250,365,'#F8FAFE'); self.text(724,81,'导出设置' if self.mode=='battery' else '转换设置',22,bold=True)
         labels=('循环号','充电比容量','放电比容量','充放电效率') if self.mode=='battery' else ('EIS 阻抗','CV 循环伏安','普通表格')

@@ -119,6 +119,17 @@ def run_selftest(app, args):
     for i in DEFAULT_COLUMNS: app.field_buttons[i].invoke()
     from land_selftest import check_statistics_choice
     policy_checks = check_statistics_choice(app, manifest, args.out, wait_for, start_without_prompt)
+    # Exercise non-adjacent checked rows through the actual packaged UI.
+    app.clear(); app.add_paths(args.batch)
+    selected = (0,len(app.files)-1) if len(app.files)>1 else (0,)
+    app.tree.selection_set(tuple(str(i) for i in selected))
+    chosen = [str(app.files[i]) for i in selected]
+    start_without_prompt(app); wait_for(root,app)
+    assert [e['source'] for e in app.last_manifest['entries']] == chosen
+    assert set(app.entries) == set(selected)
+    assert all(app.tree.set(str(i),'status')=='未勾选' for i in range(len(app.files)) if i not in selected)
+    assert app.tree.selection() == tuple(str(i) for i in selected)
+    selection_checks={'battery_only_checked':True,'battery_nonadjacent_rows':True}
     text_manifest = None
     feedback_checks = {}
     if args.text_folder:
@@ -175,8 +186,41 @@ def run_selftest(app, args):
         feedback_checks = {'text_failure_rate': 50, 'decline_creates_no_copy': True,
                            'accept_copies_failed_only': True, 'originals_preserved': True,
                            'failed_folder_button_verified': True}
+        assert str(panel.feedback_button['state'])=='normal'
+        from feedback_package import RECIPIENT
+        from feedback_sender import TRANSPORT
+        with patch('feedback_ui.send_feedback',side_effect=lambda package,**kwargs:{'status':'accepted','feedback_id':package['id'],'recipient':RECIPIENT,'transport':TRANSPORT}) as sent:
+            dialog=panel.feedback_failed();sent.assert_not_called()
+            assert len(dialog.tree.selection())==1
+            dialog.send_button.invoke();wait_for(root,dialog)
+            sent.assert_called_once()
+            assert sent.call_args.kwargs['consent'] is True
+            assert dialog.receipt and Path(dialog.package['path']).is_file()
+            import zipfile
+            with zipfile.ZipFile(dialog.package['path']) as zipped:
+                report=json.loads(zipped.read('反馈信息.json'))
+                assert len(report['files'])==1 and report['files'][0]['name']=='bad.txt'
+                assert zipped.read(report['files'][0]['archive_path'])==bad.read_bytes()
+            dialog.close()
+        feedback_checks.update(consent_required=True,failed_attachment_packaged=True,submission_simulated=True)
+        another=cases/'another.txt';another.write_text('x,y\n5,6',encoding='utf-8')
+        panel.clear_files();panel.add_paths([good,bad,another]);panel.tree.selection_set('0','2')
+        start_without_prompt(panel);wait_for(root,panel)
+        assert [Path(e['source']) for e in panel.manifest['entries']]==[good,another]
+        assert set(panel.entries)=={0,2} and panel.tree.set('1','status')=='未勾选'
+        selection_checks['text_only_checked']=True
+    updater=app.updater
+    from app_update import Release
+    with patch('update_ui.check_latest',return_value=(Release('99.0.0','unused','0'*64,1),'有新版本')):
+        updater.check()
+        deadline=__import__('time').monotonic()+10
+        while updater.working and __import__('time').monotonic()<deadline:
+            root.update();__import__('time').sleep(.01)
+    assert updater.release.version=='99.0.0' and updater.button['text']=='更新并重启'
     assert not callback_errors, callback_errors
-    report = {'ok': True, 'version': root.title(), 'drop_checks': drop_checks, 'policy_checks': policy_checks,
+    report = {'ok': True, 'version': root.title(), 'selection_checks':selection_checks,
+              'update_checks':{'background_check_and_version_button':True,'network_mocked':True},
+              'drop_checks': drop_checks, 'policy_checks': policy_checks,
               'frontend_checks': {'sidebar_navigation':True, 'inline_extra_fields':True, 'result_folder_button':True, 'illustrated_guides':guide_pictures, 'text_help_entry':True, 'conversion_examples':True, 'contextual_help':True, 'tk_callback_errors':callback_errors},
               'tabs': [app.notebook.tab(t, 'text') for t in app.notebook.tabs()],
               'manifest': manifest, 'all_columns_export': str(target), 'export_checks': checks, 'text_manifest': text_manifest,

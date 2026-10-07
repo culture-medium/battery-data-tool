@@ -191,4 +191,7 @@ def summary_bar(parent, owner, row):
     area.bind('<Configure>',lambda e: label.configure(wraplength=max(190,e.width-225)),add='+')
     owner.failed_folder_button=ttk.Button(area,text='打开失败文件夹',image=icon(parent,'folder',size=19),compound='left',command=owner.open_failed_folder,state='disabled')
     owner.failed_folder_button.grid(row=0,column=1,sticky='e',padx=(12,0))
+    owner.feedback_button=ttk.Button(area,text='反馈失败文件',command=owner.feedback_failed,state='disabled')
+    owner.feedback_button.grid(row=1,column=1,sticky='e',padx=(12,0),pady=(8,0))
+    label.grid_configure(rowspan=2)
     return area

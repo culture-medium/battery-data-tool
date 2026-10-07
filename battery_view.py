@@ -46,7 +46,8 @@ def build_view(app, root, directory, version, modes):
         button=ttk.Button(sidebar,text='  '+name,image=icon(root,shape,'#536A8A',24),compound='left',
             command=lambda index=i: navigate(index),style='Nav.TButton')
         button.grid(row=i,column=0,sticky='ew',pady=(0,12)); app.nav_buttons.append(button)
-    ttk.Label(sidebar,text='◉  本地运行',style='Hint.TLabel').grid(row=4,column=0,sticky='w',padx=16,pady=16)
+    ttk.Label(sidebar,text='◉  数据本地处理',style='Hint.TLabel').grid(row=4,column=0,sticky='w',padx=8,pady=12)
+    app.update_frame=ttk.Frame(sidebar);app.update_frame.grid(row=5,column=0,sticky='ew',padx=6)
     def sync_nav(_=None):
         current=app.notebook.index('current')
         for i,button in enumerate(app.nav_buttons):
@@ -125,7 +126,7 @@ def build_view(app, root, directory, version, modes):
     app.settings_button=ttk.Button(body,text='更多设置 ▾',style='Quiet.TButton',command=app.toggle_settings)
     app.settings_button.grid(row=10,column=0,sticky='w')
     app.advanced_window=tk.Toplevel(root); app.advanced_window.withdraw(); app.advanced_window.transient(root)
-    app.advanced_window.title('电池文件 · 更多设置'); app.advanced_window.geometry('590x260')
+    app.advanced_window.title('电池文件 · 更多设置'); app.advanced_window.geometry('590x320')
     app.advanced_window.protocol('WM_DELETE_WINDOW',app.advanced_window.withdraw)
     advanced=inner(app.advanced_window,padding=24); advanced.pack(fill='both',expand=True)
     ttk.Label(advanced,text='新威循环统计',style='Section.TLabel').grid(row=0,column=0,sticky='w',padx=(0,24),pady=12)
@@ -134,8 +135,14 @@ def build_view(app, root, directory, version, modes):
     app.mode_box.grid(row=0,column=1); app.mode_box.bind('<<ComboboxSelected>>',lambda _: app.fields_changed())
     app.recursive_box=ttk.Checkbutton(advanced,text='包含子文件夹',variable=app.recursive,command=app.fields_changed)
     app.recursive_box.grid(row=1,column=0,columnspan=2,sticky='w',pady=8)
-    ttk.Label(advanced,text='单个蓝电文件的循环口径在「更多操作」中设置。',style='CardHint.TLabel').grid(row=2,column=0,columnspan=2,sticky='w',pady=8)
-    ttk.Button(advanced,text='完成',style='Primary.TButton',command=app.advanced_window.withdraw).grid(row=3,column=1,sticky='e',pady=8)
+    app.skip_bad_last_cycle=tk.BooleanVar(value=app.preferences.get_flag('skip_bad_last_cycle',True))
+    def tail_option_changed():
+        app.preferences.remember(skip_bad_last_cycle=app.skip_bad_last_cycle.get())
+        app.fields_changed()
+    app.tail_skip_box=ttk.Checkbutton(advanced,text='尾圈异常时保留前面完整循环（蓝电）',variable=app.skip_bad_last_cycle,command=tail_option_changed)
+    app.tail_skip_box.grid(row=2,column=0,columnspan=2,sticky='w',pady=8)
+    ttk.Label(advanced,text='仅在尾圈边界可确认时跳过；中间错误仍会提示失败。\n单个蓝电文件的循环口径在「更多操作」中设置。',style='CardHint.TLabel').grid(row=3,column=0,columnspan=2,sticky='w',pady=8)
+    ttk.Button(advanced,text='完成',style='Primary.TButton',command=app.advanced_window.withdraw).grid(row=4,column=1,sticky='e',pady=8)
     app.start_button=ttk.Button(settings.actions,text='▶  开始提取',command=app.start,style='Large.TButton'); app.start_button.pack(fill='x')
     app.stop_button=ttk.Button(settings.actions,text='停止后续文件',command=app.stop,state='disabled')
     app.open_button=ttk.Button(settings.actions,text='打开 Excel',image=icon(root,'open',size=20),compound='left',command=app.open_results,state='disabled')

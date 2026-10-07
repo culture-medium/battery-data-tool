@@ -20,6 +20,7 @@ class TextPanel(ttk.Frame):
         self.events, self.cancel = queue.Queue(), threading.Event()
         self.entries, self.ranges, self.controls = {}, [], []
         self.files, self.dropped_files = [], None
+        self.run_indices = ()
         self.preferences = preferences
         self.input = tk.StringVar(value='')
         self.output = tk.StringVar(value=preferences.get('text_output'))
@@ -70,14 +71,16 @@ class TextPanel(ttk.Frame):
         self.remember_paths()
 
     def populate_files(self, files, base):
+        checked = {self.files[int(i)] for i in self.tree.selection()} | (set(files) - set(self.files))
         self.files = files
         self.entries, self.manifest = {}, None
         self.failed_folder_button.configure(state='disabled')
+        self.feedback_button.configure(state='disabled')
         self.remove_button.configure(state='disabled')
         self.tree.delete(*self.tree.get_children())
         for i, file in enumerate(files):
             self.tree.insert('', 'end', iid=str(i), values=(text_identity(file, base), '待识别', '等待转换', ''), tags=('alternate',) if i % 2 else ())
-        self.count_text.set(f'{len(files)} 个文件')
+        self.tree.selection_set([str(i) for i, p in enumerate(files) if p in checked])
         self.empty_hint.place_forget()
         if not files: self.empty_hint.place(relx=.5, rely=.5, anchor='center')
         self.open_button.configure(state='disabled')
@@ -140,8 +143,10 @@ class TextPanel(ttk.Frame):
 
     def set_busy(self, value):
         self.busy = value
+        self.tree.selection_locked = value
         has_failed = self.manifest and any(e['status'] == 'error' for e in self.manifest['entries'])
         self.failed_folder_button.configure(state='normal' if has_failed and not value else 'disabled')
+        self.feedback_button.configure(state='normal' if has_failed and not value else 'disabled')
         for control in self.controls + [self.start_button]: control.configure(state='disabled' if value else 'normal')
         for control in self.generic_boxes + [self.merge_box, self.extreme_box]: control.configure(state='disabled' if value else 'readonly')
         self.stop_button.configure(state='normal' if value else 'disabled')
@@ -155,12 +160,17 @@ class TextPanel(ttk.Frame):
 
     def start(self):
         if self.busy: return
+        self.scan_folder()
         try:
             folder, output, options = self.input.get().strip(), self.output.get().strip(), self.options()
             if self.dropped_files is not None and folder == self._drop_display: folder = list(self.dropped_files)
             if not folder: raise ValueError('请选择输入文件夹或拖入文件。')
-            files = collect_text_files(folder, options['recursive'])
-            if not files: raise ValueError('没有找到 TXT、CSV 或 TSV 文件。')
+            if isinstance(folder, str) and getattr(self, '_scanned', None) != (folder, options['recursive']):
+                raise ValueError('无法读取输入文件夹，请重新选择。')
+            if not self.files: raise ValueError('没有找到 TXT、CSV 或 TSV 文件。')
+            self.run_indices = tuple(int(i) for i in self.tree.selection())
+            if not self.run_indices: raise ValueError('请勾选需要转换的文件；表头的勾选框可全选。')
+            files = [self.files[i] for i in self.run_indices]
             if not options['kinds']: raise ValueError('请至少选择一种文本类型。')
         except (ValueError, OSError) as exc:
             messagebox.showerror('无法开始', str(exc), parent=self); return
@@ -171,18 +181,16 @@ class TextPanel(ttk.Frame):
                 self.status.set('未选择保存位置，文件列表保留。')
                 return
         self.remember_paths()
-        self.files = files
-        self.tree.delete(*self.tree.get_children()); self.empty_hint.place_forget()
-        self.count_text.set(f"{len(files)} 个文件")
         self.entries, self.manifest, self.run_options = {}, None, options
-        base = text_source_root(folder, files)
-        for index, file in enumerate(files): self.tree.insert('', 'end', iid=str(index), values=(text_identity(file, base), '', '等待转换', ''), tags=('alternate',) if index % 2 else ())
+        for i, file in enumerate(self.files):
+            self.tree.set(str(i), 'status', '等待转换' if i in self.run_indices else '未勾选')
+            self.tree.set(str(i), 'rows', '')
         self.cancel.clear(); self.set_busy(True); self.open_button.configure(state='disabled')
         self.advanced_window.withdraw()
         self.progress.configure(maximum=len(files), value=0)
         self.status.set('正在转换…')
         def work():
-            try: run_text_batch(folder, output, options, cancel=self.cancel, on_event=self.events.put)
+            try: run_text_batch(files, output, options, files=files, cancel=self.cancel, on_event=self.events.put)
             except Exception as exc: self.events.put({'type': 'fatal', 'error': str(exc)})
         threading.Thread(target=work, daemon=True).start()
 
@@ -193,26 +201,25 @@ class TextPanel(ttk.Frame):
         try:
             while True:
                 event = self.events.get_nowait(); kind = event['type']
-                if kind == 'reading': self.tree.set(str(event['index']), 'status', '正在读取…')
+                if kind == 'reading': self.tree.set(str(self.run_indices[event['index']]), 'status', '正在读取…')
                 elif kind == 'file_done':
-                    index = event['index']; self.entries[index] = event
+                    index = self.run_indices[event['index']]; self.entries[index] = event
                     status = {'success': '已读取，等待保存', 'error': '读取失败', 'filtered': '未勾选此类型'}[event['status']]
                     self.tree.item(str(index), values=(event['identity'], event.get('kind', ''), status, event.get('rows', '')))
-                    self.progress.configure(value=index+1)
-                    self.status.set(f'已处理 {len(self.entries)} / {len(self.files)} · 提取成功率 {rate_text(file_statistics(self.entries.values()))}')
+                    self.progress.configure(value=len(self.entries))
+                    self.status.set(f'已处理 {len(self.entries)} / {len(self.run_indices)} · 提取成功率 {rate_text(file_statistics(self.entries.values()))}')
                 elif kind == 'saving': self.status.set('正在保存 Excel…')
                 elif kind == 'done':
                     self.manifest = event['manifest']; self.set_busy(False)
                     for item in self.manifest['entries']:
-                        self.entries[item['index']] = item
-                        if item['status'] == 'success': self.tree.set(str(item['index']), 'status', '完成' if item.get('workbook') else 'Excel 保存失败')
-                    for index in range(len(self.manifest['entries']), len(self.tree.get_children())): self.tree.set(str(index), 'status', '未处理')
+                        index = self.run_indices[item['index']]
+                        self.entries[index] = item
+                        if item['status'] == 'success': self.tree.set(str(index), 'status', '完成' if item.get('workbook') else 'Excel 保存失败')
+                    for index in self.run_indices[len(self.manifest['entries']):]: self.tree.set(str(index), 'status', '未处理')
                     count = len(self.manifest['workbooks'])
                     self.status.set(summary_text(self.manifest['statistics'], stopped=self.manifest['cancelled'], skipped=self.manifest['unprocessed']))
                     self.open_button.configure(state='normal')
                     self.detail.set('；'.join(self.manifest['excel_errors']) or self.manifest['run_directory'])
-                    first = next((i for i, e in self.entries.items() if e['status'] == 'success'), None)
-                    if first is not None: self.tree.selection_set(str(first)); self.show_selection()
                     copied = offer_failed_files(self, self.manifest)
                     if copied: self.detail.set(copied)
                 elif kind == 'fatal': self.set_busy(False); self.status.set('转换失败'); self.detail.set(event['error'])
@@ -221,6 +228,7 @@ class TextPanel(ttk.Frame):
 
     def show_selection(self, _event=None):
         selected = self.tree.selection()
+        self.count_text.set(f'{len(self.files)} 个文件 · 已勾选 {len(selected)} 个')
         self.remove_button.configure(state='normal' if selected and not self.busy else 'disabled')
         if not selected: return
         item = self.entries.get(int(selected[0]))
@@ -242,3 +250,8 @@ class TextPanel(ttk.Frame):
         selected = self.tree.selection()
         entry = self.entries.get(int(selected[0])) if selected else None
         open_failure_folder(self, self.manifest, entry.get('source') if entry else None)
+
+    def feedback_failed(self):
+        if self.busy:return
+        from feedback_ui import show_feedback
+        return show_feedback(self.winfo_toplevel(),self.manifest)

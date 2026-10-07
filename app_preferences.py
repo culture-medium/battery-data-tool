@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 
 KEYS = {'battery_input', 'battery_output', 'text_input', 'text_output'}
+FLAGS = {'auto_update', 'skip_bad_last_cycle'}
 
 
 class Preferences:
@@ -15,9 +16,13 @@ class Preferences:
         except (OSError, ValueError):
             data = {}
         self.values = {key: value for key, value in data.items() if key in KEYS and isinstance(value, str) and value.strip()} if isinstance(data, dict) else {}
+        if isinstance(data,dict): self.values.update({k:v for k,v in data.items() if k in FLAGS and type(v) is bool})
 
     def get(self, key, default=''):
         return self.values.get(key, str(default))
+
+    def get_flag(self, key, default=False):
+        return self.values.get(key,default)
 
     def initial_directory(self, key, default=None):
         for value in (self.get(key), default):
@@ -33,6 +38,10 @@ class Preferences:
     def remember(self, **locations):
         updated = dict(self.values)
         for key, value in locations.items():
+            if key in FLAGS:
+                if type(value) is not bool:raise ValueError('设置必须为开关值。')
+                updated[key]=value
+                continue
             if key not in KEYS: raise KeyError(key)
             value = str(value).strip()
             if not value: continue

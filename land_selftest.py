@@ -46,13 +46,13 @@ def check_statistics_choice(app, manifest, output, wait_for, start_without_promp
         assert app.land_modes.get(str(known), 'auto') == 'auto'
         start_without_prompt(app); wait_for(app.root, app)
         second = app.last_manifest
-        assert (second['failed'], second['success']) == (0, 2), second
+        assert (second['failed'], second['success']) == (0, 1), second
         assert second['statistics']['success_rate_percent'] == 100
         assert '提取成功率 100.0%' in app.status.get()
         assert str(app.failed_folder_button['state']) == 'disabled'
         assert all(e['cycles'] == 191 for e in second['entries'])
         sources = [e['statistics_policy']['source'] for e in second['entries']]
-        assert sources == ['explicit_user_choice', 'file_header_byte_32_verified_mapping'], sources
+        assert sources == ['explicit_user_choice'], sources
         app.clear(); app.mode.set('自动')
         assert not app.land_modes
     return {'unknown_marked_for_confirmation': True, 'valid_files_continue': True,

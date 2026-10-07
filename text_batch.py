@@ -141,14 +141,16 @@ def peak_tables(results, ranges):
     return tables
 
 
-def run_text_batch(folder, output, options=None, *, cancel=None, on_event=None):
+def run_text_batch(folder, output, options=None, *, files=None, cancel=None, on_event=None):
     options = dict(options or {})
     ranges = validate_ranges(options.get('peak_ranges', []))
     merge = options.get('merge', MERGE_MODES[1])
     if merge not in MERGE_MODES: raise ValueError('无效的合并方式。')
     kinds = options.get('kinds', ['EIS', 'CV', '通用'])
     if not kinds: raise ValueError('请至少选择一种文本类型。')
-    files = collect_text_files(folder, options.get('recursive', True))
+    # The GUI passes an immutable selection snapshot. Keep missing files so
+    # they become failures instead of shifting subsequent row identities.
+    files = list(files) if files is not None else collect_text_files(folder, options.get('recursive', True))
     if not files: raise ValueError('文件夹中没有 TXT、CSV 或 TSV 文件。')
     base = text_source_root(folder, files)
     cancel, emit = cancel or threading.Event(), on_event or (lambda _: None)

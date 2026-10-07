@@ -88,8 +88,12 @@ def save_result(result: dict, run_directory: Path, columns=None) -> dict:
     if single_direction:
         notes += ["仅单向记录的循环：" + "、".join(map(str, single_direction)),
                   "这些循环已原样保留；缺少方向的 0 代表尚无该方向记录，不能据此评价完整循环。"]
+    if result['audit'].get('tail_cycle_omitted'):
+        tail = result['audit']['omitted_tail']
+        notes += [f"部分提取：第 {tail['cycle']} 圈异常，已跳过尾圈，仅导出前 {len(result['cycles'])} 圈。",
+                  '尾圈错误：' + tail['error'], '原文件未修改；可通过“反馈失败文件”反馈尾圈异常。']
     notes += ["有双向记录也不等于本工具已证明最后工步结束。",
-              "本程序没有联网、模型调用或上传数据的功能。",
+              "提取在本地完成；联网用于更新，或在你同意后反馈失败文件。",
               f"提取器版本：{EXTRACTOR_VERSION}"]
     (folder / "提取说明.txt").write_text("\n".join(notes) + "\n", encoding="utf-8-sig")
     return {"sample_name": result["sample_name"]["value"], "name_source": result["sample_name"]["source"],
@@ -104,11 +108,14 @@ def save_result(result: dict, run_directory: Path, columns=None) -> dict:
             "terminal_current_anomaly_count": result['audit'].get('terminal_current_anomaly_count', 0),
             "resume_checkpoint_count": result['audit'].get('resume_checkpoint_count', 0),
             "resume_placeholder_count": result['audit'].get('resume_placeholder_count', 0),
+            "tail_cycle_omitted": result['audit'].get('tail_cycle_omitted', False),
+            "omitted_tail": result['audit'].get('omitted_tail'),
             "source_sha256": result["source_sha256"], "selected_columns": list(columns)}
 
 
 def run_batch(files: list[Path], output: Path, *, cycle_mode: str = "auto",
               columns=None, land_modes: dict[str, str] | None = None,
+              allow_tail_skip=True,
               cancel: threading.Event | None = None,
               on_event: Callable[[dict], None] | None = None) -> dict:
     if not files:
@@ -123,6 +130,7 @@ def run_batch(files: list[Path], output: Path, *, cycle_mode: str = "auto",
     manifest = {"extractor_version": EXTRACTOR_VERSION, "created_at": datetime.now().astimezone().isoformat(),
                 "run_directory": str(run_directory), "cycle_mode": cycle_mode,
                 "land_modes": land_modes,
+                "allow_tail_skip": allow_tail_skip,
                 "selected_columns": list(columns),
                 "workbook": None, "excel_error": None, "excel_sheets": [],
                 "total": len(files), "success": 0, "failed": 0, "cancelled": False,
@@ -136,7 +144,7 @@ def run_batch(files: list[Path], output: Path, *, cycle_mode: str = "auto",
         emit({"type": "file_started", "index": index, "path": str(path)})
         try:
             mode = land_modes.get(str(path.resolve()).casefold(), cycle_mode) if path.suffix.lower() == '.cex' else cycle_mode
-            result = extract(path, cycle_mode=mode)
+            result = extract(path, cycle_mode=mode, allow_tail_skip=allow_tail_skip)
             item = {"index": index, "source": str(path), "status": "success", **save_result(result, run_directory, columns)}
             manifest["success"] += 1
         except Exception as exc:

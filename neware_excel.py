@@ -8,6 +8,7 @@ import re
 import tempfile
 
 from openpyxl import Workbook
+from openpyxl.comments import Comment
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
@@ -70,6 +71,12 @@ def export_workbook(entries: list[dict], target: Path, columns=None) -> list[dic
             name = worksheet_name(entry["sample_name"], used)
             sheet = workbook.create_sheet(name)
             sheet.append([schema['headers'][i] for i in effective])
+            if result.get('audit', {}).get('tail_cycle_omitted'):
+                tail = result['audit']['omitted_tail']
+                sheet.sheet_properties.tabColor = 'D99A24'
+                sheet['A1'].comment = Comment(
+                    f"部分提取：第 {tail['cycle']} 圈异常，已跳过尾圈，仅导出前 {len(rows)} 圈。\n"
+                    f"原因：{tail['error']}\n原文件未修改，可反馈原始文件。", '电池数据处理工具')
             for row in rows:
                 rounded = display_values(row, schema)
                 # Numeric values equal the verified display precision. Percent

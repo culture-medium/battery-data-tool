@@ -21,6 +21,13 @@ VERIFIED_RANGES = {b'\x02\x01\x01\x00': {(5, 5)},
                    b'\x01\x00\x04\x00': {(5, 5)}}
 
 
+class CexRecordError(ExtractionError):
+    """A located measurement error, distinct from unverified format/settings."""
+    def __init__(self, message, offset, kind):
+        super().__init__(message)
+        self.offset, self.kind = offset, kind
+
+
 def percentage(numerator, denominator):
     if not denominator: return None
     value = numerator / denominator * 100
@@ -55,6 +62,26 @@ def verified_float_resume(blob, events, before_offset, after_offset):
         and events[4]['value'] == events[1]['value'])
 
 
+def verified_counter_resume(blob, events, before_offset, after_offset):
+    """Counter firmware resumes through a contiguous suffix of channel masks.
+
+    The number of handshake records varies with the channels being resumed.
+    This identifies the handshake only. Rest/active endpoint checks below
+    determine whether a timer rewind or restored cumulative checkpoint is valid.
+    """
+    masks = [0x03028001, 0x07048001, 0x0f088001, 0x1f108001,
+             0x3f208001, 0x7f408001, 0xff808001]
+    if blob[4:8] != b'\x02\x01\x01\x00' or not 5 <= len(events) <= 10:
+        return False
+    codes = [event['code'] for event in events]
+    return (codes[:3] == [0x803, 0x203, 0x1008]
+        and codes[3:] == masks[-(len(events)-3):]
+        and [event['offset'] for event in events] == list(range(before_offset+16, after_offset, 16))
+        and events[2]['value'] == struct.unpack_from('<I', blob, 4)[0]
+        and events[1]['value'] >= events[0]['value']
+        and all(b['value'] >= a['value'] for a, b in zip([events[1]]+events[3:], events[3:])))
+
+
 def is_resume_placeholder(blob, offset, step):
     """Only skip one zero slot immediately before a verified resume handshake."""
     if not step or step['mode'] not in (0x75, 0x76) or not step['records']:
@@ -81,7 +108,7 @@ def read_cex(blob, *, metadata=None):
                     terminal_current_anomaly_count=0, terminal_current_anomalies=[],
                     resume_checkpoint_count=0, resume_checkpoints=[],
                     resume_placeholder_count=0, resume_placeholders=[])
-    if len(blob) < 80 or blob[:4] != MAGIC or len(blob) % 16:
+    if len(blob) < 80 or blob[:4] != MAGIC:
         raise ExtractionError('CEX 文件头无法识别或数据被截断。')
     layout = PROFILES.get(blob[4:8])
     if layout is None:
@@ -92,6 +119,8 @@ def read_cex(blob, *, metadata=None):
     mass_g = struct.unpack_from('<f', blob, 28)[0]
     if not math.isfinite(mass_g) or mass_g < 0:
         raise ExtractionError('CEX 文件内的活性物质质量无效。')
+    if len(blob) % 16:
+        raise CexRecordError('CEX 末条记录被截断，请等待文件写入完成。', len(blob)//16*16, 'truncated_record')
     voltage_scale = current_scale_mA = 5 / 16128
     offset, records, blocks = 64, 0, 0
     steps, references = [], []
@@ -162,12 +191,13 @@ def read_cex(blob, *, metadata=None):
                 capacity, energy = struct.unpack_from('<ff', raw, 8)
                 raw_capacity, raw_energy = capacity, energy
             if not math.isfinite(capacity) or capacity < 0 or not math.isfinite(energy):
-                raise ExtractionError(f'CEX 累计容量/能量无效，偏移 {offset}。')
+                raise CexRecordError(f'CEX 累计容量/能量无效，偏移 {offset}。', offset, 'invalid_measurement')
             if energy < 0:
                 metadata['negative_energy_record_count'] += 1
             if step.get('terminal_current_mismatch'):
                 # An interior mismatch is never a terminal switching sample.
-                raise ExtractionError(f'CEX 充放电方向与记录电流不一致，偏移 {step["terminal_current_mismatch"]["offset"]}。')
+                bad_offset = step['terminal_current_mismatch']['offset']
+                raise CexRecordError(f'CEX 充放电方向与记录电流不一致，偏移 {bad_offset}。', bad_offset, 'current_direction')
             point = {'offset': offset, 'time_raw': time_raw, 'capacity_Ah': capacity, 'energy_Wh': energy,
                      'raw_capacity': raw_capacity, 'raw_energy': raw_energy,
                      'voltage_raw': voltage, 'current_raw': current}
@@ -180,20 +210,20 @@ def read_cex(blob, *, metadata=None):
                 previous = step['last']
                 decreasing_capacity = capacity < previous['capacity_Ah']
                 decreasing_time = point['time_raw'] < previous['time_raw']
-                # A verified counter-format pause/resume can rewind the rest
-                # timer by one tick while both accumulated quantities stay fixed.
-                # Preserve that raw tick and source order; never sort or change it.
-                codes = [event['code'] for event in pending_status]
+                # A verified pause/resume may restore an earlier rest timer.
+                # Require a steady zero-current rest with unchanged Q/E and a
+                # complete handshake, then require the rest timer to catch up.
                 resume_tick = (layout == 'counter16' and step['mode'] == 0x70 and current == 0
-                    and previous['time_raw'] - time_raw == 1
+                    and step['steady_rest'] and decreasing_time
+                    and time_raw >= step['first']['time_raw']
                     and all(point[k] == previous[k] for k in ('capacity_Ah', 'energy_Wh'))
-                    and codes == [0x803, 0x203, 0x1008, 0x7f408001, 0xff808001]
-                    and pending_status[1]['value'] >= pending_status[0]['value'])
+                    and verified_counter_resume(blob, pending_status, previous['offset'], offset))
                 checkpoint = (step['mode'] in (0x75, 0x76) and decreasing_time and decreasing_capacity
-                    and verified_float_resume(blob, pending_status, previous['offset'], offset)
+                    and (verified_float_resume(blob, pending_status, previous['offset'], offset)
+                         or verified_counter_resume(blob, pending_status, previous['offset'], offset))
                     and time_raw >= step['first']['time_raw'] and capacity >= step['first']['capacity_Ah'])
                 if (decreasing_capacity or (decreasing_time and not resume_tick)) and not checkpoint:
-                    raise ExtractionError(f'CEX 工步内累计容量回退或时间倒退，偏移 {offset}。')
+                    raise CexRecordError(f'CEX 工步内累计容量回退或时间倒退，偏移 {offset}。', offset, 'measurement_rewind')
                 if checkpoint:
                     # A file cut during recovery has ambiguous native endpoint
                     # behavior. Require later data in this step to reach the
@@ -207,11 +237,14 @@ def read_cex(blob, *, metadata=None):
                     if len(metadata['resume_checkpoints']) < 32:
                         metadata['resume_checkpoints'].append({'step_offset': step['offset'],
                             'previous': dict(previous), 'restored': dict(point),
-                            'status_events': list(pending_status), 'reason': 'verified_pause_resume_checkpoint'})
+                            'status_events': list(pending_status), 'layout': layout,
+                            'reason': 'verified_pause_resume_checkpoint'})
                 # Native LAND also retains decreasing/negative energy. Near
                 # zero voltage it need not increase with charge throughput.
                 note_energy_decrease(metadata, previous, point, step_offset=step['offset'])
                 if resume_tick:
+                    prior = step.get('_rest_resume_pending', previous)
+                    step['_rest_resume_pending'] = {'time_raw': max(prior['time_raw'], previous['time_raw']), 'offset': offset}
                     metadata['rest_resume_time_adjustments'].append({'offset': offset,
                         'previous_offset': previous['offset'], 'previous_time_raw': previous['time_raw'],
                         'time_raw': time_raw, 'status_events': list(pending_status)})
@@ -222,6 +255,12 @@ def read_cex(blob, *, metadata=None):
                 step.pop('_resume_pending')
                 for event in metadata['resume_checkpoints']:
                     if event['step_offset'] == step['offset'] and 'recovered_at_offset' not in event:
+                        event['recovered_at_offset'] = offset
+            rest_recovery = step.get('_rest_resume_pending')
+            if rest_recovery and time_raw >= rest_recovery['time_raw']:
+                step.pop('_rest_resume_pending')
+                for event in metadata['rest_resume_time_adjustments']:
+                    if 'recovered_at_offset' not in event:
                         event['recovered_at_offset'] = offset
             step['last'] = point
             step['records'] += 1
@@ -238,11 +277,18 @@ def read_cex(blob, *, metadata=None):
             and steps[0]['timestamp'] <= steps[1]['timestamp']):
         metadata['empty_start_rest_steps'].append(steps[0]['offset'])
         steps = steps[1:]
-    if not steps or any(not step['records'] for step in steps):
+    if not steps:
         raise ExtractionError('CEX 文件无数据或包含空工步，请等待文件写入完成。')
+    for active in steps:
+        if not active['records']:
+            raise CexRecordError('CEX 文件包含空工步，请等待文件写入完成。', active['offset'], 'empty_step')
     for index, active in enumerate(steps):
+        if active.get('_rest_resume_pending'):
+            bad_offset = active['_rest_resume_pending']['offset']
+            raise CexRecordError(f'CEX 暂停恢复后的静置数据不足，无法确认时间连续性，偏移 {bad_offset}。', bad_offset, 'incomplete_rest_resume')
         if active.get('_resume_pending'):
-            raise ExtractionError(f'CEX 暂停恢复后的续测数据不足，无法确认工步末值，偏移 {active["_resume_pending"]["offset"]}。请提供续测完成后的文件或用蓝电软件导出。')
+            bad_offset = active['_resume_pending']['offset']
+            raise CexRecordError(f'CEX 暂停恢复后的续测数据不足，无法确认工步末值，偏移 {bad_offset}。请提供续测完成后的文件或用蓝电软件导出。', bad_offset, 'incomplete_resume')
         point = active.get('terminal_current_mismatch')
         if point is None: continue
         rest = steps[index+1] if index+1 < len(steps) else None
@@ -257,7 +303,7 @@ def read_cex(blob, *, metadata=None):
             and rest['first']['time_raw'] >= point['time_raw']
             and all(rest['first'][k] == point[k] for k in ('capacity_Ah', 'energy_Wh')))
         if not coherent_end:
-            raise ExtractionError(f'CEX 充放电方向与记录电流不一致，且未通过收尾静置核验，偏移 {point["offset"]}。')
+            raise CexRecordError(f'CEX 充放电方向与记录电流不一致，且未通过收尾静置核验，偏移 {point["offset"]}。', point['offset'], 'current_direction')
         metadata['terminal_current_anomaly_count'] += 1
         if len(metadata['terminal_current_anomalies']) < 32:
             metadata['terminal_current_anomalies'].append({'step_offset': active['offset'],
@@ -267,9 +313,34 @@ def read_cex(blob, *, metadata=None):
     return layout, mass_g, steps, references, records, blocks
 
 
-def extract(path: Path, *, cycle_mode='auto'):
+def extract(path: Path, *, cycle_mode='auto', allow_tail_skip=True):
     path = Path(path)
     blob = path.read_bytes()
+    try:
+        return _extract_blob(blob, path, cycle_mode=cycle_mode)
+    except CexRecordError as original:
+        if not allow_tail_skip:
+            raise
+        from land_tail import last_cycle_boundary
+        boundary = last_cycle_boundary(blob, cycle_mode, original.offset)
+        if boundary is None:
+            raise
+        try:
+            result = _extract_blob(blob[:boundary], path, cycle_mode=cycle_mode)
+        except ExtractionError:
+            raise original
+        if not result['cycles'] or not result['cycles'][-1]['has_both_directions']:
+            raise original
+        omitted = {'cycle': len(result['cycles'])+1, 'start_offset': boundary,
+                   'byte_count': len(blob)-boundary, 'error_offset': original.offset,
+                   'error_kind': original.kind, 'error': str(original)}
+        result['audit'].update(tail_cycle_omitted=True, omitted_tail=omitted)
+        result['source_sha256'] = hashlib.sha256(blob).hexdigest()
+        result['warnings'].append(f"部分提取：第 {omitted['cycle']} 圈异常，已跳过尾圈，仅导出前 {len(result['cycles'])} 圈。原文件未修改。")
+        return result
+
+
+def _extract_blob(blob, path, *, cycle_mode):
     metadata = {}
     layout, mass_g, steps, references, record_count, blocks = read_cex(blob, metadata=metadata)
     groups = []
